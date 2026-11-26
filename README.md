@@ -1,21 +1,21 @@
 # react-native-document-processor
 
-Phiên bản **0.2.0** — thư viện React Native chụp tài liệu, tạo PDF từ ảnh và đọc
+Phiên bản **0.3.0** — thư viện React Native chụp tài liệu, tạo PDF từ ảnh và đọc
 QR/barcode bằng native trên iOS và Android.
 
 - [Repository](https://github.com/quocvu12345/react-native-document-processor)
 - [Package npm](https://www.npmjs.com/package/react-native-document-processor)
-- Source của phiên bản này: tag `v0.2.0`.
+- Source của phiên bản này: tag `v0.3.0`.
 
 ## Cài đặt
 
 ```sh
-yarn add react-native-document-processor@0.2.0 --exact
-# Hoặc: npm install react-native-document-processor@0.2.0 --save-exact
+yarn add react-native-document-processor@0.3.0 --exact
+# Hoặc: npm install react-native-document-processor@0.3.0 --save-exact
 pod install --project-directory=ios
 ```
 
-Yêu cầu Android API 28+, iOS 15.1+ và React Native có autolinking. Đã kiểm tra
+Yêu cầu Android API 26+ (Android 8.0), iOS 15.1+ và React Native có autolinking. Đã kiểm tra
 trong ứng dụng host dùng React Native 0.83. Camera Android cần Google Play services;
 model ML Kit đọc barcode được đóng gói sẵn. iOS cần khai báo
 `NSCameraUsageDescription` trong `Info.plist` của ứng dụng.
@@ -25,6 +25,22 @@ cập nhật OTA không thêm được native module vào binary đã cài. Thư
 native build riêng, chẳng hạn Expo development build.
 
 Metadata giấy phép hiện là `UNLICENSED`.
+
+## Thay đổi trong 0.3.0
+
+- Hỗ trợ Android 8.0–8.1 (API 26–27): `minSdkVersion` giảm từ 28 xuống 26.
+- Android 9+ vẫn decode ảnh bằng `ImageDecoder`. Android 8.x dùng `BitmapFactory`
+  (lấy mẫu lũy thừa 2, cạnh dài tối đa 4096 px, sRGB) và áp dụng xoay/lật EXIF
+  bằng `ExifInterface`.
+- Mã `ImageDecoder` nằm trong class riêng `ImageDecoderApi28`. TurboModule interop
+  của React Native gọi `getDeclaredMethods()` trên module; nếu chữ ký method nào
+  (kể cả lambda) chứa kiểu API 28+ thì Android 8.x ném `NoClassDefFoundError` và
+  JavaScript không thấy module.
+- Thêm test thiết bị cho reflection của module và decode EXIF/giới hạn kích thước.
+  API JavaScript giữ nguyên.
+- Đã chạy 9/9 instrumentation test trên emulator Android 8.0 (API 26) và Android 15
+  (API 35). Ứng dụng host React Native 0.83 đọc được QR từ ảnh có EXIF xoay 90°
+  trên cả hai bản.
 
 ## Thay đổi trong 0.2.0
 
@@ -120,8 +136,9 @@ Các trang được xử lý tuần tự trên worker. Không truyền bitmap/ba
 và không cần render lại PDF vừa tạo để đọc QR.
 
 - iOS dùng ImageIO, Vision, Core Graphics và autorelease pool theo từng trang.
-- Android dùng ImageDecoder, ML Kit barcode-scanning bundled 17.3.0 và PDF writer
-  ghi JPEG trực tiếp; camera dùng play-services-mlkit-document-scanner 16.0.0.
+- Android dùng ImageDecoder (Android 8.x: BitmapFactory + ExifInterface), ML Kit
+  barcode-scanning bundled 17.3.0 và PDF writer ghi JPEG trực tiếp; camera dùng
+  play-services-mlkit-document-scanner 16.0.0.
 - Ảnh đầu vào được giới hạn cạnh dài 4096 px; PDF tối đa 3000 px, JPEG 92%;
   preview tối đa 1000 px, JPEG 85%. Không phóng to ảnh nhỏ.
 - Luồng xử lý tài liệu thử thêm bốn vùng chồng lấn 60% khi chưa thấy payload
@@ -170,7 +187,9 @@ Repository chứa:
 - `tests/check-pdf-writer.sh`: tạo PDF 30 trang bằng Java rồi đọc/render bằng
   PDFKit để kiểm tra số trang, thứ tự, kích thước và hướng ảnh.
 - Android instrumentation tests cho ML Kit, PDF, EXIF, nhiều QR, barcode,
-  cleanup và xử lý camera khi không có foreground activity.
+  cleanup, xử lý camera khi không có foreground activity, reflection của module
+  (lỗi `NoClassDefFoundError` trên Android 8.x) và decode ảnh ở cả hai nhánh API.
+  Chạy trên cả thiết bị Android 8.x và Android 9+ để phủ hai đường decode.
 
 ```sh
 # Tại repository thư viện, cần macOS, Xcode và JDK

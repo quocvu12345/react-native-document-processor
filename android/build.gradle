@@ -5,7 +5,8 @@ android {
     testBuildType 'release'
     compileSdkVersion rootProject.ext.has('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 35
     defaultConfig {
-        minSdkVersion 28
+        // ImageDecoder (API 28) has a BitmapFactory + EXIF fallback for Android 8.x.
+        minSdkVersion 26
         targetSdkVersion rootProject.ext.has('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 35
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }

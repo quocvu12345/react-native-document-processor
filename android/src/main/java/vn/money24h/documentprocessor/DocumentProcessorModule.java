@@ -1,13 +1,16 @@
 package vn.money24h.documentprocessor;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorSpace;
-import android.graphics.ImageDecoder;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.media.ExifInterface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.SystemClock;
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
@@ -27,8 +30,10 @@ import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.common.InputImage;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -159,26 +164,116 @@ public final class DocumentProcessorModule extends ReactContextBaseJavaModule {
         return session;
     }
 
-    private Bitmap decode(String path) throws IOException {
+    private static final int MAX_DECODE_DIMENSION = 4096;
+
+    /** Package-private for device tests: sRGB, <= 4096 px, EXIF orientation applied. */
+    Bitmap decode(String path) throws IOException {
         Uri uri = path.startsWith("/") ? Uri.fromFile(new File(path)) : Uri.parse(path);
-        ImageDecoder.Source source;
-        if ("file".equals(uri.getScheme())) {
-            source = ImageDecoder.createSource(new File(uri.getPath()));
-        } else if ("content".equals(uri.getScheme())) {
-            source = ImageDecoder.createSource(getReactApplicationContext().getContentResolver(), uri);
-        } else {
+        if (!"file".equals(uri.getScheme()) && !"content".equals(uri.getScheme())) {
             throw new IOException("Expected a local image file or content URI.");
         }
-        // ImageDecoder applies EXIF orientation, including mirrored images.
-        return ImageDecoder.decodeBitmap(source, (decoder, info, input) -> {
-            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-            decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB));
-            int width = info.getSize().getWidth();
-            int height = info.getSize().getHeight();
-            double scale = Math.min(1.0, 4096.0 / Math.max(width, height));
-            decoder.setTargetSize(Math.max(1, (int) Math.round(width * scale)),
-                    Math.max(1, (int) Math.round(height * scale)));
-        });
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // Must stay in a separate class; see ImageDecoderApi28.
+            return ImageDecoderApi28.decode(
+                    getReactApplicationContext().getContentResolver(), uri, MAX_DECODE_DIMENSION);
+        }
+        return decodeWithBitmapFactory(uri);
+    }
+
+    /** Android 8.x: same output as ImageDecoder (sRGB, <= 4096 px, EXIF orientation applied). */
+    private Bitmap decodeWithBitmapFactory(Uri uri) throws IOException {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (InputStream input = openImage(uri)) {
+            BitmapFactory.decodeStream(input, null, bounds);
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            throw new IOException("Unable to read image bounds.");
+        }
+
+        int largest = Math.max(bounds.outWidth, bounds.outHeight);
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        // Power-of-two sampling keeps a full-size 48 MP bitmap out of memory.
+        options.inSampleSize = 1;
+        while (largest / options.inSampleSize > MAX_DECODE_DIMENSION) {
+            options.inSampleSize *= 2;
+        }
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        options.inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB);
+        Bitmap decoded;
+        try (InputStream input = openImage(uri)) {
+            decoded = BitmapFactory.decodeStream(input, null, options);
+        }
+        if (decoded == null) {
+            throw new IOException("Unable to decode image.");
+        }
+
+        Matrix matrix = new Matrix();
+        float scale = (float) Math.min(1.0,
+                (double) MAX_DECODE_DIMENSION / Math.max(decoded.getWidth(), decoded.getHeight()));
+        if (scale < 1f) {
+            matrix.postScale(scale, scale);
+        }
+        applyExifOrientation(matrix, readExifOrientation(uri));
+        if (matrix.isIdentity()) {
+            return decoded;
+        }
+        Bitmap transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.getWidth(), decoded.getHeight(), matrix, true);
+        if (transformed != decoded) {
+            decoded.recycle();
+        }
+        return transformed;
+    }
+
+    private InputStream openImage(Uri uri) throws IOException {
+        if ("file".equals(uri.getScheme())) {
+            return new FileInputStream(new File(uri.getPath()));
+        }
+        InputStream input = getReactApplicationContext().getContentResolver().openInputStream(uri);
+        if (input == null) {
+            throw new IOException("Unable to open " + uri);
+        }
+        return input;
+    }
+
+    private int readExifOrientation(Uri uri) {
+        try (InputStream input = openImage(uri)) {
+            return new ExifInterface(input)
+                    .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+        } catch (IOException | RuntimeException error) {
+            return ExifInterface.ORIENTATION_NORMAL;
+        }
+    }
+
+    private static void applyExifOrientation(Matrix matrix, int orientation) {
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                matrix.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_180:
+                matrix.postRotate(180f);
+                break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                matrix.postRotate(180f);
+                matrix.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSPOSE:
+                matrix.postRotate(90f);
+                matrix.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_90:
+                matrix.postRotate(90f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSVERSE:
+                matrix.postRotate(-90f);
+                matrix.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_270:
+                matrix.postRotate(-90f);
+                break;
+            default:
+                break;
+        }
     }
 
     private boolean readQr(Session session, Bitmap bitmap, Set<String> values) {

@@ -176,6 +176,53 @@ public class DocumentProcessorDeviceTest {
     }
 
     @Test
+    public void moduleMethodsStayReflectableOnEveryApiLevel() {
+        // React Native's TurboModule interop calls getDeclaredMethods() on legacy modules.
+        // An API 28+ type in any signature (such as an ImageDecoder lambda) throws
+        // NoClassDefFoundError there on Android 8.x and hides the module from JavaScript.
+        boolean found = false;
+        for (java.lang.reflect.Method method : DocumentProcessorModule.class.getDeclaredMethods()) {
+            method.getParameterTypes();
+            method.getReturnType();
+            if (method.getName().equals("scanBarcodes")) { found = true; }
+        }
+        assertTrue(found);
+    }
+
+    private File solidJpeg(int width, int height) throws Exception {
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        bitmap.eraseColor(Color.WHITE);
+        File file = File.createTempFile("decode-fixture-", ".jpg", context.getCacheDir());
+        files.add(file);
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output));
+        } finally { bitmap.recycle(); }
+        return file;
+    }
+
+    @Test
+    public void decodeAppliesExifRotationAndSizeLimitOnEveryApiLevel() throws Exception {
+        // ImageDecoder on API 28+, BitmapFactory + ExifInterface on Android 8.x.
+        // page() is 1000x1400; Android 8's ExifInterface refuses to save into a flat white JPEG.
+        File rotated = page("exif-rotation");
+        ExifInterface exif = new ExifInterface(rotated.getPath());
+        exif.setAttribute(ExifInterface.TAG_ORIENTATION, String.valueOf(ExifInterface.ORIENTATION_ROTATE_90));
+        exif.saveAttributes();
+        Bitmap upright = module.decode(Uri.fromFile(rotated).toString());
+        try {
+            assertEquals(1400, upright.getWidth());
+            assertEquals(1000, upright.getHeight());
+        } finally { upright.recycle(); }
+
+        Bitmap large = module.decode(solidJpeg(5000, 1000).getPath());
+        try {
+            int longest = Math.max(large.getWidth(), large.getHeight());
+            assertTrue("Decoded " + longest + " px", longest <= 4096 && longest >= 2048);
+            assertTrue(large.getWidth() > large.getHeight());
+        } finally { large.recycle(); }
+    }
+
+    @Test
     public void imageScannerPreservesBookBarcodesAndRestrictsQrOnly() throws Exception {
         File book = barcodeImage("9780201379624", BarcodeFormat.EAN_13);
         ReadableMap result = scan(book, "qr", "ean-13");
