@@ -1,17 +1,17 @@
 # react-native-document-processor
 
-Phiên bản **0.3.0** — thư viện React Native chụp tài liệu, tạo PDF từ ảnh và đọc
+Phiên bản **0.4.0** — thư viện React Native chụp tài liệu, tạo PDF từ ảnh và đọc
 QR/barcode bằng native trên iOS và Android.
 
 - [Repository](https://github.com/quocvu12345/react-native-document-processor)
 - [Package npm](https://www.npmjs.com/package/react-native-document-processor)
-- Source của phiên bản này: tag `v0.3.0`.
+- Source của phiên bản này: tag `v0.4.0`.
 
 ## Cài đặt
 
 ```sh
-yarn add react-native-document-processor@0.3.0 --exact
-# Hoặc: npm install react-native-document-processor@0.3.0 --save-exact
+yarn add react-native-document-processor@0.4.0 --exact
+# Hoặc: npm install react-native-document-processor@0.4.0 --save-exact
 pod install --project-directory=ios
 ```
 
@@ -25,6 +25,11 @@ cập nhật OTA không thêm được native module vào binary đã cài. Thư
 native build riêng, chẳng hạn Expo development build.
 
 Metadata giấy phép hiện là `UNLICENSED`.
+
+## Thay đổi trong 0.4.0
+
+- Trên Android 8.x, bộ xử lý chỉ mở ảnh một lần để đọc kích thước, giải mã và áp dụng hướng EXIF. Cạnh dài tối đa vẫn là 4096 px.
+- Với URI `content://` cung cấp pipe hoặc một đoạn trong tệp, bộ xử lý sao chép phần dữ liệu đó vào tệp tạm và xóa tệp sau khi xử lý, kể cả khi ảnh lỗi.
 
 ## Thay đổi trong 0.3.0
 

@@ -1,5 +1,6 @@
 package vn.money24h.documentprocessor;
 
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -30,10 +31,13 @@ import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.common.InputImage;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -182,11 +186,36 @@ public final class DocumentProcessorModule extends ReactContextBaseJavaModule {
 
     /** Android 8.x: same output as ImageDecoder (sRGB, <= 4096 px, EXIF orientation applied). */
     private Bitmap decodeWithBitmapFactory(Uri uri) throws IOException {
+        try (AssetFileDescriptor asset = getReactApplicationContext().getContentResolver()
+                .openAssetFileDescriptor(uri, "r")) {
+            if (asset == null) { throw new IOException("Unable to open local image."); }
+            long fileSize = asset.getParcelFileDescriptor().getStatSize();
+            if (fileSize >= 0 && asset.getStartOffset() == 0
+                    && (asset.getDeclaredLength() == AssetFileDescriptor.UNKNOWN_LENGTH
+                        || asset.getDeclaredLength() == fileSize)) {
+                return decodeLocalFile(asset.getFileDescriptor());
+            }
+
+            // A provider can return a pipe or a slice of another file.
+            // Read that exact asset once so the bounds, pixels and EXIF see the same bytes.
+            File file = File.createTempFile("document-image-", ".tmp", getReactApplicationContext().getCacheDir());
+            try {
+                try (InputStream input = asset.createInputStream()) {
+                    Files.copy(input, file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                try (FileInputStream input = new FileInputStream(file)) {
+                    return decodeLocalFile(input.getFD());
+                }
+            } finally {
+                file.delete();
+            }
+        }
+    }
+
+    private Bitmap decodeLocalFile(FileDescriptor fd) throws IOException {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
-        try (InputStream input = openImage(uri)) {
-            BitmapFactory.decodeStream(input, null, bounds);
-        }
+        BitmapFactory.decodeFileDescriptor(fd, null, bounds);
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw new IOException("Unable to read image bounds.");
         }
@@ -200,10 +229,7 @@ public final class DocumentProcessorModule extends ReactContextBaseJavaModule {
         }
         options.inPreferredConfig = Bitmap.Config.ARGB_8888;
         options.inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB);
-        Bitmap decoded;
-        try (InputStream input = openImage(uri)) {
-            decoded = BitmapFactory.decodeStream(input, null, options);
-        }
+        Bitmap decoded = BitmapFactory.decodeFileDescriptor(fd, null, options);
         if (decoded == null) {
             throw new IOException("Unable to decode image.");
         }
@@ -214,7 +240,7 @@ public final class DocumentProcessorModule extends ReactContextBaseJavaModule {
         if (scale < 1f) {
             matrix.postScale(scale, scale);
         }
-        applyExifOrientation(matrix, readExifOrientation(uri));
+        applyExifOrientation(matrix, readExifOrientation(fd));
         if (matrix.isIdentity()) {
             return decoded;
         }
@@ -225,20 +251,9 @@ public final class DocumentProcessorModule extends ReactContextBaseJavaModule {
         return transformed;
     }
 
-    private InputStream openImage(Uri uri) throws IOException {
-        if ("file".equals(uri.getScheme())) {
-            return new FileInputStream(new File(uri.getPath()));
-        }
-        InputStream input = getReactApplicationContext().getContentResolver().openInputStream(uri);
-        if (input == null) {
-            throw new IOException("Unable to open " + uri);
-        }
-        return input;
-    }
-
-    private int readExifOrientation(Uri uri) {
-        try (InputStream input = openImage(uri)) {
-            return new ExifInterface(input)
+    private int readExifOrientation(FileDescriptor fd) {
+        try {
+            return new ExifInterface(fd)
                     .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
         } catch (IOException | RuntimeException error) {
             return ExifInterface.ORIENTATION_NORMAL;
